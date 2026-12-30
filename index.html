@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Busta Colf">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<title>Busta paga colf</title>
+<meta name="claude:search" content="Calcolatore della busta paga per il lavoro domestico: calendario mensile, cedolino, contributi trimestrali INPS, tredicesima e TFR. I dati restano nel browser.">
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--fg:#18202a;--mut:#667080;--line:#dde1e7;--acc:#0b6e69}
+@media(prefers-color-scheme:dark){:root{--bg:#101317;--card:#1a1f26;--fg:#e9edf2;--mut:#98a2b1;--line:#2c333d;--acc:#4fc3bb}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 12px 40px}
+main{max-width:720px;margin:auto}
+nav{display:flex;gap:6px;margin:12px 0}
+button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 10px;min-width:0}
+nav button{flex:1}button.on{background:var(--acc);border-color:var(--acc);color:var(--card);font-weight:600}
+section{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px}
+h2{font-size:17px;margin:0 0 10px}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}.row b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.row input,.row select{width:45%}.row input[type=checkbox]{width:22px;height:22px}
+.tot{font-size:19px;color:var(--acc)}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
+.cal button{padding:6px 0;font-size:13px;min-height:48px;line-height:1.2}
+.cal small{display:block;color:var(--mut);font-size:11px}
+.cal button.sel{outline:2px solid var(--acc)}.cal .F{border-color:#d9822b}.cal .V{border-color:#3b82f6}.cal .M,.cal .A{border-color:#d64545}
+.mut{color:var(--mut);font-size:13px}.warn{border-left:4px solid #d9822b}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+textarea{width:100%;height:90px;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:10px}
+@media print{nav,.noprint{display:none!important}body{background:#fff;color:#000}section{background:#fff;padding:0}}
+</style>
+</head>
+<body>
+<main>
+<nav><button data-t="mese">Mese</button><button data-t="anno">Anno e INPS</button><button data-t="set">Impostazioni</button></nav>
+<div id="app"></div>
+</main>
+<script>
+const KEY='bustacolf-v1';
+const DEF={s:{datore:'',lav:'',paga:9,ore:[0,2,2,2,2,2,0],inizio:'',patrono:'',cuaf:true,trattieni:true},
+ p:{2026:{min:7.01,s1:9.61,s2:11.70,c1:1.70,w1:0.43,c2:1.92,w2:0.48,c3:2.34,w3:0.59,n1:1.71,n2:1.93,n3:2.35,o:1.24,wo:0.31,on:1.25,cas:0.06,casw:0.02}},m:{}};
+let S=load(),tab='mese',sel=null;
+const now=new Date();let Y=now.getFullYear(),M=now.getMonth();
+function load(){try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.s)return x}catch(e){}return JSON.parse(JSON.stringify(DEF))}
+let saveErr=false;
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){saveErr=true}}
+const eur=n=>n.toLocaleString('it-IT',{style:'currency',currency:'EUR'});
+const h=n=>n.toLocaleString('it-IT',{maximumFractionDigits:2})+' h';
+const r2=n=>Math.round((n+1e-9)*100)/100;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const par=y=>S.p[y]||S.p[Math.max(...Object.keys(S.p).map(Number).filter(k=>k<y),2026)];
+function easter(y){const a=y%19,b=y/100|0,c=y%100,d=b/4|0,e=b%4,f=(b+8)/25|0,g=(b-f+1)/3|0,H=(19*a+b-d-g+15)%30,i=c/4|0,k=c%4,l=(32+2*e+2*i-H-k)%7,m=(a+11*H+22*l)/451|0,n=H+l-7*m+114;return new Date(y,(n/31|0)-1,n%31+1)}
+function isFest(d){const k=iso(d).slice(5);const l=['01-01','01-06','04-25','05-01','06-02','08-15','11-01','12-08','12-25','12-26'];if(d.getFullYear()>=2026)l.push('10-04');if(S.s.patrono)l.push(S.s.patrono.slice(5));const p=easter(d.getFullYear());p.setDate(p.getDate()+1);return l.includes(k)||iso(p)===iso(d)}
+const week=()=>S.s.ore.reduce((a,b)=>a+b,0);
+/* T: tipo, h: ore, q: percentuale pagata */
+function day(d){const k=iso(d),o=S.m[k.slice(0,7)]?.[k];if(o)return o;
+ if(S.s.inizio&&k<S.s.inizio)return{t:'R',h:0,q:100};
+ if(isFest(d))return{t:'F',h:week()/6,q:100};
+ const n=S.s.ore[d.getDay()];return{t:n?'L':'R',h:n,q:100}}
+const paid=x=>x.t==='R'||x.t==='A'?0:x.h*x.q/100;
+const wage=(d,x)=>x.p??S.s.paga;
+function rates(y,paga){const p=par(y),eff=paga*13/12,c=S.s.cuaf;let t,w;
+ if(week()>24){t=c?p.o:p.on;w=p.wo}else if(eff<=p.s1){t=c?p.c1:p.n1;w=p.w1}else if(eff<=p.s2){t=c?p.c2:p.n2;w=p.w2}else{t=c?p.c3:p.n3;w=p.w3}
+ return{tot:t+p.cas,w:w+p.casw,eff}}
+function month(y,m){const out={L:0,F:0,V:0,M:0,ore:0};const n=new Date(y,m+1,0).getDate();
+ for(let i=1;i<=n;i++){const d=new Date(y,m,i),x=day(d);const o=paid(x);if(x.t in out)out[x.t]+=o;out.ore+=o}
+ const paga=S.m[key(y,m)]?.paga??S.s.paga,c=rates(y,paga);
+ for(const t of['L','F','V','M'])out['e'+t]=r2(out[t]*paga);
+ out.lordo=r2(out.eL+out.eF+out.eV+out.eM);out.paga=paga;out.r=c;
+ out.wc=r2(out.ore*c.w);out.cont=r2(out.ore*c.tot);return out}
+const key=(y,m)=>y+'-'+String(m+1).padStart(2,'0');
+function ensure(){const k=key(Y,M);return S.m[k]||(S.m[k]={paga:S.s.paga})}
+/* il mese confermato conserva giorni e paga anche se cambiano le impostazioni */
+function confirmMonth(){const o=ensure(),n=new Date(Y,M+1,0).getDate();for(let i=1;i<=n;i++){const d=new Date(Y,M,i);o[iso(d)]={...day(d)}}o.ok=true;save();render()}
+const extra=()=>S.m[key(Y,M)]||{};
+function yearData(y){const l=[];for(let m=0;m<12;m++)if(S.m[key(y,m)]?.ok)l.push(m);const t={mesi:l,lordo:0,wc:0};for(const m of l){const x=month(y,m);t.lordo+=x.lordo;t.wc+=x.wc}
+ t.lordo=r2(t.lordo);t.tred=r2(t.lordo/12);t.tfr=r2((t.lordo+t.tred)/13.5);return t}
+/* trimestre INPS: le settimane (domenica-sabato) contano dove cade il sabato */
+function quarter(y,q){let d=new Date(y,q*3,1);while(d.getDay()!==6)d.setDate(d.getDate()+1);d.setDate(d.getDate()-6);
+ let ore=0,tot=0,w=0;const end=new Date(y,q*3+3,0);
+ while(true){const sat=new Date(d);sat.setDate(sat.getDate()+6-sat.getDay());if(sat>end)break;const x=day(d),n=paid(x),c=rates(y,S.m[iso(d).slice(0,7)]?.paga??S.s.paga);ore+=n;tot+=n*c.tot;w+=n*c.w;d.setDate(d.getDate()+1)}
+ return{ore,tot:r2(tot),w:r2(w)}}
+const row=(a,b,c='')=>`<div class="row ${c}"><span>${a}</span><b>${b}</b></div>`;
+const MESI=['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
+const TIPI={L:'Lavoro',F:'Festività',V:'Ferie',M:'Malattia',A:'Assenza non pagata',R:'Riposo'};
+function viewMese(){const x=month(Y,M),e=extra(),p=par(Y);
+ const pre=(new Date(Y,M,1).getDay()+6)%7,n=new Date(Y,M+1,0).getDate();
+ let cal=['L','M','M','G','V','S','D'].map(a=>`<small class="mut">${a}</small>`).join('')+'<span></span>'.repeat(pre);
+ for(let i=1;i<=n;i++){const d=new Date(Y,M,i),v=day(d);cal+=`<button class="${v.t} ${sel===iso(d)?'sel':''}" data-d="${iso(d)}">${i}<small>${v.t==='R'?'–':(v.t==='L'?'':v.t==='V'?'Fe ':v.t==='F'?'Fs ':v.t+' ')+(Math.round(paid(v)*10)/10).toString().replace('.',',')}</small></button>`}
+ let ed='';if(sel&&sel.startsWith(key(Y,M))){const v=day(new Date(sel+'T12:00'));ed=`<div class="noprint"><div class="row"><span>${sel.split('-').reverse().join('/')}</span><select id="dt">${Object.entries(TIPI).map(([k,l])=>`<option value="${k}" ${v.t===k?'selected':''}>${l}</option>`).join('')}</select></div><div class="row"><span>Ore</span><input id="dh" type="number" step="any" min="0" inputmode="decimal" value="${r2(v.h)}"></div><div class="row"><span>% pagata</span><input id="dq" type="number" min="0" max="200" inputmode="numeric" value="${v.q}"></div></div>`}
+ const tred=M===11?yearData(Y):null;const t13=e.t13??(tred&&tred.mesi.includes(11)?tred.tred:0);
+ const adj=+e.adj||0,netto=r2(x.lordo+t13+adj-(S.s.trattieni?x.wc:0));
+ let warn='';if(!S.p[Y])warn+=`<section class="warn">I valori ${Y} non sono inseriti: uso quelli precedenti. Aggiornali in Impostazioni.</section>`;
+ if(x.paga<p.min)warn+=`<section class="warn">La paga è sotto il minimo impostato (${eur(p.min)}).</section>`;
+ return `${warn}<section class="noprint"><div class="row"><button id="prev">‹</button><b>${MESI[M]} ${Y}</b><button id="next">›</button></div><div class="cal">${cal}</div><p class="mut">Tocca un giorno per modificarlo. Fe = ferie, Fs = festività, M = malattia, A = assenza.</p>${ed}</section>
+<section><h2>Cedolino ${MESI[M]} ${Y}</h2>
+<div class="mut">Datore: ${esc(S.s.datore)||'—'} · Collaboratrice: ${esc(S.s.lav)||'—'} · Paga oraria ${eur(x.paga)}</div>
+${row('Lavoro ordinario · '+h(x.L),eur(x.eL))}${row('Festività · '+h(x.F),eur(x.eF))}${x.V?row('Ferie · '+h(x.V),eur(x.eV)):''}${x.M?row('Malattia · '+h(x.M),eur(x.eM)):''}
+${row('Retribuzione lorda',eur(x.lordo))}${M===11?row('Tredicesima',eur(t13)):''}${adj?row('Altre voci',eur(adj)):''}
+${S.s.trattieni?row('Quota INPS e Cassa Colf a suo carico','− '+eur(x.wc)):''}
+${row('Netto da pagare',eur(netto),'tot')}
+<p class="mut">Contributi totali sulle ore del mese: ${eur(x.cont)} (tuoi ${eur(r2(x.cont-(S.s.trattieni?x.wc:0)))}). Si versano all'INPS ogni trimestre.</p>
+<div class="noprint"><div class="row"><span>Altre voci (+/−)</span><input id="adj" type="number" step="0.01" value="${e.adj??''}"></div>
+${M===11?`<div class="row"><span>Tredicesima (correggi se serve)</span><input id="t13" type="number" step="0.01" value="${t13}"></div><p class="mut">Calcolata sui soli mesi confermati del ${Y}: ${tred.mesi.length}.</p>`:''}
+<div class="btns"><button class="on" id="ok">${e.ok?'✓ Mese confermato (aggiorna)':'Conferma il mese'}</button>${framed?'':'<button id="pr">Stampa / PDF</button>'}${S.m[key(Y,M)]?'<button id="reset">Ripristina mese</button>':''}</div></div></section>`}
+function viewAnno(){const t=yearData(Y);let q='';const sc=['10 aprile','10 luglio','10 ottobre','10 gennaio '+(Y+1)];
+ for(let i=0;i<4;i++){const v=quarter(Y,i);q+=row(`${i+1}° trimestre · ${h(v.ore)}<br><span class="mut">entro il ${sc[i]} · quota sua ${eur(v.w)}</span>`,eur(v.tot))}
+ return `<section><div class="row"><button id="py">‹</button><b>${Y}</b><button id="ny">›</button></div>
+<h2>Contributi INPS e Cassa Colf</h2>${q}<p class="mut">Stima con calendario e impostazioni attuali. Se la scadenza è festiva slitta al giorno feriale successivo. Controlla le ore prima di pagare.</p></section>
+<section><h2>Maturato nei ${t.mesi.length} mesi confermati</h2>${row('Retribuzione lorda',eur(t.lordo))}${row('Quote trattenute',eur(r2(t.wc)))}${row('Tredicesima maturata',eur(t.tred))}${row('TFR maturato (senza rivalutazione)',eur(t.tfr))}</section>`}
+const F={datore:'Datore di lavoro',lav:'Collaboratrice',paga:'Paga oraria €',inizio:'Data di assunzione',patrono:'Santo patrono (data)'};
+const PL={min:'Minimo orario liv. B',s1:'Soglia fascia 1',s2:'Soglia fascia 2',c1:'Fascia 1: totale/ora',w1:'Fascia 1: quota lavoratore',c2:'Fascia 2: totale/ora',w2:'Fascia 2: quota lavoratore',c3:'Fascia 3: totale/ora',w3:'Fascia 3: quota lavoratore',n1:'Fascia 1 senza CUAF',n2:'Fascia 2 senza CUAF',n3:'Fascia 3 senza CUAF',o:'Oltre 24 h: totale',wo:'Oltre 24 h: quota lavoratore',on:'Oltre 24 h senza CUAF',cas:'Cassa Colf totale/ora',casw:'Cassa Colf quota lavoratore'};
+let PY=now.getFullYear();
+function viewSet(){const s=S.s,p=par(PY);
+ return `<section><h2>Rapporto di lavoro</h2>${Object.entries(F).map(([k,l])=>`<div class="row"><span>${l}</span><input data-s="${k}" type="${k==='paga'?'number':k==='inizio'||k==='patrono'?'date':'text'}" step="0.01" value="${esc(s[k])}"></div>`).join('')}
+${[1,2,3,4,5,6,0].map(i=>`<div class="row"><span>Ore ${['domenica','lunedì','martedì','mercoledì','giovedì','venerdì','sabato'][i]}</span><input data-o="${i}" type="number" step="0.25" min="0" value="${s.ore[i]}"></div>`).join('')}
+<div class="row"><span>Contributi con CUAF</span><input type="checkbox" data-c="cuaf" ${s.cuaf?'checked':''}></div><div class="row"><span>Trattieni la sua quota dal netto</span><input type="checkbox" data-c="trattieni" ${s.trattieni?'checked':''}></div></section>
+<section><h2>Valori per anno</h2><div class="row"><button id="pp">‹</button><b>${PY}${S.p[PY]?'':' (copia)'}</b><button id="np">›</button></div>${Object.entries(PL).map(([k,l])=>`<div class="row"><span>${l}</span><input data-p="${k}" type="number" step="0.01" value="${p[k]}"></div>`).join('')}</section>
+<section><h2>Backup</h2><div class="btns">${framed?'':'<button class="on" id="exp">Esporta</button>'}<button id="imp">Importa file</button><input id="file" type="file" accept=".json" hidden></div><p class="mut">Se il file non si scarica, copia o incolla il testo qui sotto.</p><textarea id="txt"></textarea><div class="btns"><button id="show">Copia come testo</button><button id="load">Carica dal testo</button></div></section>`}
+function render(){document.querySelectorAll('nav button').forEach(b=>b.className=b.dataset.t===tab?'on':'');
+ document.getElementById('app').innerHTML=(saveErr?'<section class="warn">Impossibile salvare su questo browser: esporta un backup.</section>':'')+(tab==='mese'?viewMese():tab==='anno'?viewAnno():viewSet())}
+let armed='';function sure(k,btn){if(armed===k){armed='';return true}armed=k;btn.textContent='Tocca ancora per confermare';return false}
+const framed=self!==top;
+function restore(t,btn){try{const x=JSON.parse(t);if(!x.s||!Array.isArray(x.s.ore)||!x.p||!x.m)throw 0;if(btn&&!sure('load',btn))return;S=x;save();render()}catch(e){document.getElementById('txt').value='Backup non valido'}}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const id=b.id;
+ if(b.dataset.t){tab=b.dataset.t;render()}else if(b.dataset.d){sel=b.dataset.d;render()}
+ else if(id==='prev'||id==='next'){const d=new Date(Y,M+(id==='next'?1:-1),1);Y=d.getFullYear();M=d.getMonth();sel=null;render()}
+ else if(id==='py'||id==='ny'){Y+=id==='ny'?1:-1;render()}
+ else if(id==='pp'||id==='np'){PY=Math.max(2026,PY+(id==='np'?1:-1));render()}
+ else if(id==='ok')confirmMonth()
+ else if(id==='pr')window.print()
+ else if(id==='reset'){if(sure('reset',b)){delete S.m[key(Y,M)];save();render()}}
+ else if(id==='exp'){const f=new File([JSON.stringify(S)],'busta-colf-backup-'+iso(new Date())+'.json',{type:'application/json'});
+  if(navigator.canShare?.({files:[f]}))navigator.share({files:[f]}).catch(()=>{});else{const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()}}
+ else if(id==='imp')document.getElementById('file').click()
+ else if(id==='show'){const a=document.getElementById('txt');a.value=JSON.stringify(S);a.select();navigator.clipboard?.writeText(a.value).catch(()=>{})}
+ else if(id==='load')restore(document.getElementById('txt').value,b)});
+document.addEventListener('change',e=>{const t=e.target,v=parseFloat(t.value)||0;
+ if(t.id==='file'){t.files[0]?.text().then(restore);return}
+ if(['dt','dh','dq'].includes(t.id)){const o=ensure(),d=new Date(sel+'T12:00'),x={...day(d)};
+  if(t.id==='dt'){x.t=t.value;x.q=x.t==='M'?50:100;x.h=x.t==='F'||x.t==='V'?week()/6:x.t==='R'?0:(S.s.ore[d.getDay()]||0)}else if(t.id==='dh')x.h=Math.max(0,v);else x.q=Math.max(0,v);o[sel]=x}
+ else if(t.id==='adj')ensure().adj=v;else if(t.id==='t13')ensure().t13=v;
+ else if(t.dataset.s)S.s[t.dataset.s]=t.dataset.s==='paga'?v:t.value;
+ else if(t.dataset.o!==undefined)S.s.ore[+t.dataset.o]=v;
+ else if(t.dataset.c)S.s[t.dataset.c]=t.checked;
+ else if(t.dataset.p){if(!S.p[PY])S.p[PY]={...par(PY)};S.p[PY][t.dataset.p]=v}
+ else return;save();render()});
+render();
+if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
